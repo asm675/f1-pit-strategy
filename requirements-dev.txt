@@ -1,1 +1,2 @@
 pytest
+dbt-databricks==1.13.2
