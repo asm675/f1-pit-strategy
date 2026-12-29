@@ -1,0 +1,6 @@
+name: f1_pit_strategy
+version: "1.0"
+profile: f1_pit_strategy
+
+flags:
+  send_anonymous_usage_stats: false
