@@ -1,0 +1,20 @@
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+
+# raw API files, archived in Azure
+data/
+
+# Databricks bundle state
+.databricks/
+
+# Terraform state can hold secrets
+.terraform/
+*.tfstate*
+*.tfvars
+
+# dbt build output
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
