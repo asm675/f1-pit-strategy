@@ -87,10 +87,7 @@ def test_a_stop_under_a_safety_car_is_not_scored():
     assert "best_lap" not in rows[2]
 
 
-def test_wet_races_and_impossible_wear_are_not_scored():
-    laps, stints, pit_stops = race([15, 23, 30, 35])
-    wet = [*stints[:-1], {**stints[-1], "compound": "INTERMEDIATE"}]
-    assert {row["not_scored_because"] for row in score_stops(laps, wet, pit_stops, [])} == {"wet race"}
+def test_impossible_wear_is_not_scored():
     improving = race([15, 23, 30, 35], tires={"SOFT": (0.0, -0.1), "HARD": (0.95, 0.05)})
     assert {row["not_scored_because"] for row in score_stops(*improving, [])} == {"implausible tire wear"}
 
@@ -122,12 +119,7 @@ def test_stints_are_moved_to_the_lap_of_the_stop():
     ]
 
 
-def test_races_with_missing_laps_or_stops_are_not_scored():
+def test_a_tire_change_with_no_recorded_stop_is_not_scored():
     laps, stints, pit_stops = race([15, 23, 30, 35])
-    # Miami 2025: laps 2 to 24 are missing from OpenF1
-    partial = [lap for lap in laps if not 2 <= lap["lap_number"] <= 24]
-    assert {r["not_scored_because"] for r in score_stops(partial, stints, pit_stops, [])} == {
-        "race is missing laps"
-    }
     rows = score_stops(laps, stints, pit_stops[1:], [], samples=5)
     assert [row["not_scored_because"] for row in rows] == ["no matching pit stop", None, None, None]

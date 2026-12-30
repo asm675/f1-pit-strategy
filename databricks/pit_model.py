@@ -1,10 +1,10 @@
-"""Estimate the best lap for each pit stop in one race, and the time lost by stopping on another lap.
+"""Estimate the best lap for each pit stop in one dry race, and the time lost by stopping on another lap.
 
 Rows are plain dicts with the same column names as the silver tables.
 """
 
 import random
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import timedelta
 from itertools import pairwise
 
@@ -13,7 +13,6 @@ import numpy as np
 DRY = ("SOFT", "MEDIUM", "HARD")
 MIN_LAPS = 30  # clean laps needed on a compound before trusting its wear rate
 PLAUSIBLE_WEAR = (0, 0.3)  # seconds slower per lap of tire age
-MIN_COVERAGE = 0.9  # share of a race's laps that must be in the data
 
 
 def overlaps(lap, periods):
@@ -128,19 +127,14 @@ def score_stops(laps, stints, pit_stops, periods, samples=200):
     by_driver = defaultdict(list)
     for lap in clean:
         by_driver[lap["driver_number"]].append(lap)
-    lap_counts = {c: sum(lap["compound"] == c for lap in clean) for c in DRY}
+    lap_counts = Counter(lap["compound"] for lap in clean)
     oldest = defaultdict(int)
     for s in stints:
         oldest[s["compound"]] = max(
             oldest[s["compound"]], s["tyre_age_at_start"] + s["lap_end"] - s["lap_start"]
         )
 
-    last_laps = defaultdict(int)
-    for lap in laps:
-        last_laps[lap["driver_number"]] = max(last_laps[lap["driver_number"]], lap["lap_number"])
-    incomplete = len(laps) < MIN_COVERAGE * sum(last_laps.values())
-    wet = any(s["compound"] not in DRY for s in stints)
-    tires = fit_tires(clean) if clean and not wet else None
+    tires = fit_tires(clean) if clean else None
     resampled = []
     if tires:
         pick = random.Random(0)  # fixed seed, so a rerun gives the same ranges
@@ -159,11 +153,7 @@ def score_stops(laps, stints, pit_stops, periods, samples=200):
         compounds = (first["compound"], second["compound"])
         in_lap = in_laps.get((first["driver_number"], first["lap_end"]))
         reason = None
-        if wet:
-            reason = "wet race"
-        elif incomplete:
-            reason = "race is missing laps"
-        elif not first["stop_recorded"]:
+        if not first["stop_recorded"]:
             reason = "no matching pit stop"
         elif not in_lap or not in_lap["lap_duration"] or not in_lap["date_start"]:
             reason = "in-lap has no time"

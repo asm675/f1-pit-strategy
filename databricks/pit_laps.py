@@ -1,23 +1,14 @@
 # Databricks notebook source
-# Runs the pit-lap model on every race in silver and saves one row per stop.
-from collections import defaultdict
-
+# Runs the pit-lap model on every eligible race and saves one row per stop.
 from pit_model import score_stops
+from silver_rows import by_race
 
-
-def by_race(table):
-    """Read a silver table as {session_key: rows}. A season is small enough for plain Python."""
-    races = defaultdict(list)
-    for row in spark.table(f"workspace.silver.{table}").collect():
-        races[row.session_key].append(row.asDict())
-    return races
-
-
-laps, stints = by_race("laps"), by_race("stints")
-pit_stops, track_status = by_race("pit_stops"), by_race("track_status")
+laps, stints = by_race(spark, "laps"), by_race(spark, "stints")
+pit_stops, track_status = by_race(spark, "pit_stops"), by_race(spark, "track_status")
+checks = spark.table("workspace.silver.race_checks").where("status = 'eligible'")
 rows = [
     {"session_key": race, **stop}
-    for race in sorted(laps)
+    for race in sorted(row.session_key for row in checks.collect())
     for stop in score_stops(laps[race], stints[race], pit_stops[race], track_status[race])
 ]
 spark.createDataFrame(
