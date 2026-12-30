@@ -30,22 +30,27 @@ def share_of_stops_matched(stints, pit_stops, periods):
 
 
 def check_race(received, laps, stints, pit_stops, periods):
-    """Return the race's status and why it stopped there.
-
-    ingested: files arrived, but the data is incomplete or contradicts itself
-    validated: the data is sound, but the pit-lap model doesn't cover this kind of race
-    eligible: can be used in the analysis
-    """
-    result = {"status": "ingested", "reason": None, "laps_present": None, "stops_matched": None}
+    """Answer two separate questions: is the data sound, and does the pit-lap model cover this race?"""
     missing = [endpoint for endpoint in ENDPOINTS if endpoint not in received]
+    laps_present = share_of_laps_present(laps) if laps else 0.0
+    stops_matched = share_of_stops_matched(stints, pit_stops, periods)
+    # any use of intermediate or wet tires makes it a wet race
+    conditions = None
+    if stints:
+        conditions = "DRY" if all(s["compound"] in DRY for s in stints) else "WET"
+
+    problem = None
     if missing:
-        return {**result, "reason": f"no data for {', '.join(missing)}"}
-    result["laps_present"] = share_of_laps_present(laps)
-    result["stops_matched"] = share_of_stops_matched(stints, pit_stops, periods)
-    if result["laps_present"] < MIN_LAPS_PRESENT:
-        return {**result, "reason": "laps are missing"}
-    if result["stops_matched"] < MIN_STOPS_MATCHED:
-        return {**result, "reason": "stints and pit stops disagree"}
-    if any(s["compound"] not in DRY for s in stints):
-        return {**result, "status": "validated", "reason": "wet race"}
-    return {**result, "status": "eligible"}
+        problem = f"no data for {', '.join(missing)}"
+    elif laps_present < MIN_LAPS_PRESENT:
+        problem = "laps are missing"
+    elif stops_matched < MIN_STOPS_MATCHED:
+        problem = "stints and pit stops disagree"
+    return {
+        "data_quality_status": "FAIL" if problem else "PASS",
+        "race_conditions": conditions,
+        "analytics_eligible": problem is None and conditions == "DRY",
+        "exclusion_reason": problem or ("wet race" if conditions == "WET" else None),
+        "laps_present": laps_present,
+        "stops_matched": stops_matched,
+    }

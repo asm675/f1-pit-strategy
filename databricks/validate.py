@@ -26,7 +26,9 @@ for race in sorted(set().union(*received.values())):
     checks = check_race(arrived, laps[race], stints[race], pit_stops[race], track_status[race])
     rows.append({"session_key": race, **checks})
 spark.createDataFrame(
-    rows, "session_key int, status string, reason string, laps_present double, stops_matched double"
+    rows,
+    """session_key int, data_quality_status string, race_conditions string, analytics_eligible boolean,
+    exclusion_reason string, laps_present double, stops_matched double""",
 ).write.mode("overwrite").option("overwriteSchema", "true").saveAsTable("workspace.silver.race_checks")
 
-dbutils.notebook.exit(json.dumps(Counter(row["status"] for row in rows)))
+dbutils.notebook.exit(json.dumps(Counter(row["exclusion_reason"] or "eligible" for row in rows)))

@@ -5,7 +5,7 @@ from silver_rows import by_race
 
 laps, stints = by_race(spark, "laps"), by_race(spark, "stints")
 pit_stops, track_status = by_race(spark, "pit_stops"), by_race(spark, "track_status")
-checks = spark.table("workspace.silver.race_checks").where("status = 'eligible'")
+checks = spark.table("workspace.silver.race_checks").where("analytics_eligible")
 rows = [
     {"session_key": race, **stop}
     for race in sorted(row.session_key for row in checks.collect())
