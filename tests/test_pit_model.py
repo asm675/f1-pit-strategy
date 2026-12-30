@@ -2,7 +2,7 @@ from datetime import datetime, timedelta
 
 import pit_model
 import pytest
-from pit_model import clean_laps, fit_tires, pit_lap_costs, score_stops
+from pit_model import align_stints, clean_laps, fit_tires, pit_lap_costs, score_stops
 
 START = datetime(2025, 1, 1)
 LAPS = 50
@@ -14,6 +14,7 @@ SPEEDUP = 0.06
 def race(stops, tires=TIRES):
     """A race with no noise, where each driver starts on softs and switches to hards after one lap."""
     laps, stints = [], []
+    pit_stops = [{"driver_number": d, "lap_number": stop} for d, stop in enumerate(stops, start=1)]
     for driver, stop in enumerate(stops, start=1):
         for number, compound, start, end in ((1, "SOFT", 1, stop), (2, "HARD", stop + 1, LAPS)):
             stints.append(
@@ -38,7 +39,7 @@ def race(stops, tires=TIRES):
                         "is_pit_out_lap": lap == stop + 1,
                     }
                 )
-    return laps, stints
+    return laps, stints, pit_stops
 
 
 def period(status, lap):
@@ -47,7 +48,7 @@ def period(status, lap):
 
 
 def test_recovers_known_tires():
-    laps, stints = race([15, 23, 30, 35])
+    laps, stints, _ = race([15, 23, 30, 35])
     tires = fit_tires(clean_laps(laps, stints, []))
     hard, soft = tires["HARD"], tires["SOFT"]
     assert soft[1] == pytest.approx(0.1)
@@ -67,7 +68,7 @@ def test_finds_the_known_best_lap_and_time_lost():
 
 
 def test_clean_laps_leaves_out_lap_1_pit_laps_and_disrupted_laps():
-    laps, stints = race([20])
+    laps, stints, _ = race([20])
     kept = {lap["lap_number"] for lap in clean_laps(laps, stints, [period("YELLOW", 30)])}
     assert set(range(1, LAPS + 1)) - kept == {1, 20, 21, 30}
 
@@ -87,9 +88,9 @@ def test_a_stop_under_a_safety_car_is_not_scored():
 
 
 def test_wet_races_and_impossible_wear_are_not_scored():
-    laps, stints = race([15, 23, 30, 35])
+    laps, stints, pit_stops = race([15, 23, 30, 35])
     wet = [*stints[:-1], {**stints[-1], "compound": "INTERMEDIATE"}]
-    assert {row["not_scored_because"] for row in score_stops(laps, wet, [])} == {"wet race"}
+    assert {row["not_scored_because"] for row in score_stops(laps, wet, pit_stops, [])} == {"wet race"}
     improving = race([15, 23, 30, 35], tires={"SOFT": (0.0, -0.1), "HARD": (0.95, 0.05)})
     assert {row["not_scored_because"] for row in score_stops(*improving, [])} == {"implausible tire wear"}
 
@@ -104,3 +105,29 @@ def test_a_stop_with_no_other_lap_to_compare_is_not_scored(monkeypatch):
     monkeypatch.setattr(pit_model, "fit_tires", lambda clean: TIRES)
     rows = score_stops(*race([25, 25]), [], samples=1)
     assert {row["not_scored_because"] for row in rows} == {"no other lap to compare"}
+
+
+def test_stints_are_moved_to_the_lap_of_the_stop():
+    # Monaco and Montreal 2025: stints end a lap before the stop, even for stops on consecutive laps
+    stints = [
+        {"driver_number": 1, "stint_number": n, "lap_start": start, "lap_end": end}
+        for n, start, end in ((1, 1, 36), (2, 37, 66), (3, 67, 67), (4, 68, 70))
+    ]
+    pit_stops = [{"driver_number": 1, "lap_number": lap} for lap in (37, 67, 68)]
+    assert [(s["lap_start"], s["lap_end"]) for s in align_stints(stints, pit_stops)] == [
+        (1, 37),
+        (38, 67),
+        (68, 68),
+        (69, 70),
+    ]
+
+
+def test_races_with_missing_laps_or_stops_are_not_scored():
+    laps, stints, pit_stops = race([15, 23, 30, 35])
+    # Miami 2025: laps 2 to 24 are missing from OpenF1
+    partial = [lap for lap in laps if not 2 <= lap["lap_number"] <= 24]
+    assert {r["not_scored_because"] for r in score_stops(partial, stints, pit_stops, [])} == {
+        "race is missing laps"
+    }
+    rows = score_stops(laps, stints, pit_stops[1:], [], samples=5)
+    assert [row["not_scored_because"] for row in rows] == ["no matching pit stop", None, None, None]

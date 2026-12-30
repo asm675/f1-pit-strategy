@@ -13,11 +13,12 @@ def by_race(table):
     return races
 
 
-laps, stints, track_status = by_race("laps"), by_race("stints"), by_race("track_status")
+laps, stints = by_race("laps"), by_race("stints")
+pit_stops, track_status = by_race("pit_stops"), by_race("track_status")
 rows = [
     {"session_key": race, **stop}
     for race in sorted(laps)
-    for stop in score_stops(laps[race], stints[race], track_status[race])
+    for stop in score_stops(laps[race], stints[race], pit_stops[race], track_status[race])
 ]
 spark.createDataFrame(
     rows,

@@ -13,11 +13,33 @@ import numpy as np
 DRY = ("SOFT", "MEDIUM", "HARD")
 MIN_LAPS = 30  # clean laps needed on a compound before trusting its wear rate
 PLAUSIBLE_WEAR = (0, 0.3)  # seconds slower per lap of tire age
+MIN_COVERAGE = 0.9  # share of a race's laps that must be in the data
 
 
 def overlaps(lap, periods):
     start, end = lap["date_start"], lap["date_start"] + timedelta(seconds=lap["lap_duration"])
     return any(p["started_at"] < end and p["ended_at"] > start for p in periods)
+
+
+def align_stints(stints, pit_stops):
+    """Make each stint end on the lap the driver pitted, and note stints with no recorded stop.
+
+    At tracks where the pit box is before the finish line, such as Monaco, OpenF1 ends the
+    stint one lap before the stop.
+    """
+    stops = {(stop["driver_number"], stop["lap_number"]) for stop in pit_stops}
+    aligned = [dict(s) for s in sorted(stints, key=lambda s: (s["driver_number"], s["stint_number"]))]
+    for first, second in pairwise(aligned):
+        driver, end = first["driver_number"], first["lap_end"]
+        if driver != second["driver_number"]:
+            continue
+        pit_lap = next((lap for lap in (end, end + 1) if (driver, lap) in stops), None)
+        first["stop_recorded"] = pit_lap is not None
+        if pit_lap is not None:
+            stops.remove((driver, pit_lap))  # so back-to-back stops don't match the same one
+            first["lap_end"] = pit_lap
+            second["lap_start"] = pit_lap + 1
+    return aligned
 
 
 def clean_laps(laps, stints, periods):
@@ -95,12 +117,13 @@ def pit_lap_costs(first, second, tires, oldest):
     return costs
 
 
-def score_stops(laps, stints, periods, samples=200):
+def score_stops(laps, stints, pit_stops, periods, samples=200):
     """Return one row per stop. Stops the model can't judge get a reason instead of an estimate.
 
     The low and high values are the 5th and 95th percentiles from refitting the tires on drivers
     drawn at random with replacement, which shows how much the answer depends on who raced.
     """
+    stints = align_stints(stints, pit_stops)
     clean = clean_laps(laps, stints, periods)
     by_driver = defaultdict(list)
     for lap in clean:
@@ -112,6 +135,10 @@ def score_stops(laps, stints, periods, samples=200):
             oldest[s["compound"]], s["tyre_age_at_start"] + s["lap_end"] - s["lap_start"]
         )
 
+    last_laps = defaultdict(int)
+    for lap in laps:
+        last_laps[lap["driver_number"]] = max(last_laps[lap["driver_number"]], lap["lap_number"])
+    incomplete = len(laps) < MIN_COVERAGE * sum(last_laps.values())
     wet = any(s["compound"] not in DRY for s in stints)
     tires = fit_tires(clean) if clean and not wet else None
     resampled = []
@@ -126,8 +153,7 @@ def score_stops(laps, stints, periods, samples=200):
     in_laps = {(lap["driver_number"], lap["lap_number"]): lap for lap in laps}
     neutral = [p for p in periods if p["status"] != "YELLOW"]
     rows = []
-    ordered = sorted(stints, key=lambda s: (s["driver_number"], s["stint_number"]))
-    for first, second in pairwise(ordered):
+    for first, second in pairwise(stints):
         if first["driver_number"] != second["driver_number"]:
             continue
         compounds = (first["compound"], second["compound"])
@@ -135,6 +161,10 @@ def score_stops(laps, stints, periods, samples=200):
         reason = None
         if wet:
             reason = "wet race"
+        elif incomplete:
+            reason = "race is missing laps"
+        elif not first["stop_recorded"]:
+            reason = "no matching pit stop"
         elif not in_lap or not in_lap["lap_duration"] or not in_lap["date_start"]:
             reason = "in-lap has no time"
         elif overlaps(in_lap, neutral):
