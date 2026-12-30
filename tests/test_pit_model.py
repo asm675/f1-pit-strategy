@@ -123,3 +123,11 @@ def test_a_tire_change_with_no_recorded_stop_is_not_scored():
     laps, stints, pit_stops = race([15, 23, 30, 35])
     rows = score_stops(laps, stints, pit_stops[1:], [], samples=5)
     assert [row["not_scored_because"] for row in rows] == ["no matching pit stop", None, None, None]
+
+
+def test_a_stop_is_not_scored_when_no_resample_can_be_fitted(monkeypatch):
+    fits = iter([TIRES, None])
+    monkeypatch.setattr(pit_model, "fit_tires", lambda clean: next(fits))
+    rows = score_stops(*race([15, 23, 30, 35]), [], samples=1)
+    assert {row["not_scored_because"] for row in rows} == {"too few drivers on these tires"}
+    assert "best_lap" not in rows[0]

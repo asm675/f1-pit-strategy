@@ -66,12 +66,13 @@ def clean_laps(laps, stints, periods):
     return clean
 
 
-def fit_tires(clean):
-    """Return {compound: (pace, wear)} in seconds, or None if the laps can't separate them.
+def fit_laps(clean, wear=True):
+    """Fit driver pace, tires and speedup, or return None if the laps can't separate them.
 
-    Fits lap time = driver pace + compound pace + wear * tire age - speedup * lap number.
-    The speedup covers fuel burning off and the track gaining grip. It can be told apart from
-    wear because drivers stop on different laps, so the same lap is run on tires of many ages.
+    Fits lap time = driver pace + compound pace + wear * tire age + speedup * lap number.
+    The speedup (negative) covers fuel burning off and the track gaining grip. It can be told
+    apart from wear because drivers stop on different laps, so the same lap is run on tires of
+    many ages. Leaving out wear gives a baseline to compare against.
     """
     drivers = sorted({lap["driver_number"] for lap in clean})
     compounds = sorted({lap["compound"] for lap in clean})
@@ -81,16 +82,27 @@ def fit_tires(clean):
 
     columns = [driver == d for d in drivers]
     columns += [compound == c for c in compounds[1:]]  # pace is relative to the first compound
-    columns += [(compound == c) * age for c in compounds]
+    columns += [(compound == c) * age for c in compounds if wear]
     columns += [[lap["lap_number"] for lap in clean]]
     matrix = np.column_stack(columns).astype(float)
     solution, _, rank, _ = np.linalg.lstsq(matrix, np.array([lap["seconds"] for lap in clean]), rcond=None)
     if rank < matrix.shape[1]:
         return None
-    tires = solution[len(drivers) : -1]
-    pace = [0.0, *tires[: len(compounds) - 1]]
-    wear = tires[len(compounds) - 1 :]
-    return {c: (float(p), float(w)) for c, p, w in zip(compounds, pace, wear, strict=True)}
+    values = [float(value) for value in solution]
+    tires = values[len(drivers) : -1]
+    paces = [0.0, *tires[: len(compounds) - 1]]
+    wears = tires[len(compounds) - 1 :] or [0.0] * len(compounds)
+    return {
+        "drivers": dict(zip(drivers, values[: len(drivers)], strict=True)),
+        "tires": {c: (pace, rate) for c, pace, rate in zip(compounds, paces, wears, strict=True)},
+        "speedup": values[-1],
+    }
+
+
+def fit_tires(clean):
+    """Return {compound: (pace, wear)} in seconds, or None if the laps can't separate them."""
+    fit = fit_laps(clean)
+    return fit and fit["tires"]
 
 
 def pit_lap_costs(first, second, tires, oldest):
@@ -182,8 +194,11 @@ def score_stops(laps, stints, pit_stops, periods, samples=200):
                 best = min(costs, key=costs.get)
                 return best, costs[first["lap_end"]] - costs[best]
 
-            row["best_lap"], row["seconds_lost"] = answer(tires)
             spread = [answer(fit) for fit in resampled if all(c in fit for c in compounds)]
+            if not spread:
+                rows.append({**row, "not_scored_because": "too few drivers on these tires"})
+                continue
+            row["best_lap"], row["seconds_lost"] = answer(tires)
             for name, values in zip(("best_lap", "seconds_lost"), zip(*spread, strict=True), strict=True):
                 low, high = np.percentile(values, [5, 95])
                 row[f"{name}_low"], row[f"{name}_high"] = float(low), float(high)
