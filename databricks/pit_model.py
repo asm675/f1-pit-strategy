@@ -13,6 +13,9 @@ import numpy as np
 DRY = ("SOFT", "MEDIUM", "HARD")
 MIN_LAPS = 30  # clean laps needed on a compound before trusting its wear rate
 PLAUSIBLE_WEAR = (0, 0.3)  # seconds slower per lap of tire age
+# Stops this early or this slow usually mean damage or a penalty, not a choice of lap.
+FORCED_UNTIL_LAP = 3
+FORCED_STOP_SECONDS = 10
 
 
 def overlaps(lap, periods):
@@ -66,36 +69,45 @@ def clean_laps(laps, stints, periods):
     return clean
 
 
-def fit_laps(clean, wear=True):
+def fit_laps(clean, wear_terms=1, speedup_terms=1):
     """Fit driver pace, tires and speedup, or return None if the laps can't separate them.
 
     Fits lap time = driver pace + compound pace + wear * tire age + speedup * lap number.
     The speedup (negative) covers fuel burning off and the track gaining grip. It can be told
     apart from wear because drivers stop on different laps, so the same lap is run on tires of
-    many ages. Leaving out wear gives a baseline to compare against.
+    many ages.
+
+    wear_terms and speedup_terms set the shape of each effect: 0 leaves it out, 1 is a straight
+    line and 2 is a curve. The model uses straight lines. The others are for testing it.
     """
     drivers = sorted({lap["driver_number"] for lap in clean})
     compounds = sorted({lap["compound"] for lap in clean})
     driver = np.array([lap["driver_number"] for lap in clean])
     compound = np.array([lap["compound"] for lap in clean])
     age = np.array([lap["tire_age"] for lap in clean])
+    number = np.array([lap["lap_number"] for lap in clean])
 
     columns = [driver == d for d in drivers]
     columns += [compound == c for c in compounds[1:]]  # pace is relative to the first compound
-    columns += [(compound == c) * age for c in compounds if wear]
-    columns += [[lap["lap_number"] for lap in clean]]
+    columns += [(compound == c) * age**power for c in compounds for power in range(1, wear_terms + 1)]
+    columns += [number**power for power in range(1, speedup_terms + 1)]
     matrix = np.column_stack(columns).astype(float)
     solution, _, rank, _ = np.linalg.lstsq(matrix, np.array([lap["seconds"] for lap in clean]), rcond=None)
     if rank < matrix.shape[1]:
         return None
     values = [float(value) for value in solution]
-    tires = values[len(drivers) : -1]
-    paces = [0.0, *tires[: len(compounds) - 1]]
-    wears = tires[len(compounds) - 1 :] or [0.0] * len(compounds)
+    pace_start = len(drivers)
+    wear_start = pace_start + len(compounds) - 1
+    speedup_start = wear_start + wear_terms * len(compounds)
+    paces = [0.0, *values[pace_start:wear_start]]
+    tires = {}
+    for i, c in enumerate(compounds):
+        start = wear_start + i * wear_terms
+        tires[c] = (paces[i], *values[start : start + wear_terms])
     return {
         "drivers": dict(zip(drivers, values[: len(drivers)], strict=True)),
-        "tires": {c: (pace, rate) for c, pace, rate in zip(compounds, paces, wears, strict=True)},
-        "speedup": values[-1],
+        "tires": tires,
+        "speedup": (0.0, *values[speedup_start:]),
     }
 
 
@@ -103,6 +115,21 @@ def fit_tires(clean):
     """Return {compound: (pace, wear)} in seconds, or None if the laps can't separate them."""
     fit = fit_laps(clean)
     return fit and fit["tires"]
+
+
+def oldest_tires(stints):
+    """Return the highest tire age anyone reached on each compound."""
+    oldest = defaultdict(int)
+    for s in stints:
+        oldest[s["compound"]] = max(
+            oldest[s["compound"]], s["tyre_age_at_start"] + s["lap_end"] - s["lap_start"]
+        )
+    return oldest
+
+
+def tire_seconds(coefficients, age):
+    """Seconds a tire adds to a lap: pace + wear * age, plus an age squared term if there is one."""
+    return sum(c * age**power for power, c in enumerate(coefficients))
 
 
 def pit_lap_costs(first, second, tires, oldest):
@@ -113,8 +140,8 @@ def pit_lap_costs(first, second, tires, oldest):
     """
 
     def stint_seconds(stint, length):
-        pace, wear = tires[stint["compound"]]
-        return sum(pace + wear * (stint["tyre_age_at_start"] + lap) for lap in range(length))
+        start = stint["tyre_age_at_start"]
+        return sum(tire_seconds(tires[stint["compound"]], age) for age in range(start, start + length))
 
     costs = {}
     for lap in range(first["lap_start"], second["lap_end"]):
@@ -140,12 +167,7 @@ def score_stops(laps, stints, pit_stops, periods, samples=200):
     for lap in clean:
         by_driver[lap["driver_number"]].append(lap)
     lap_counts = Counter(lap["compound"] for lap in clean)
-    oldest = defaultdict(int)
-    for s in stints:
-        oldest[s["compound"]] = max(
-            oldest[s["compound"]], s["tyre_age_at_start"] + s["lap_end"] - s["lap_start"]
-        )
-
+    oldest = oldest_tires(stints)
     tires = fit_tires(clean) if clean else None
     resampled = []
     if tires:
@@ -156,6 +178,7 @@ def score_stops(laps, stints, pit_stops, periods, samples=200):
             if fit:
                 resampled.append(fit)
 
+    stationary = {(s["driver_number"], s["lap_number"]): s["stop_duration"] for s in pit_stops}
     in_laps = {(lap["driver_number"], lap["lap_number"]): lap for lap in laps}
     neutral = [p for p in periods if p["status"] != "YELLOW"]
     rows = []
@@ -171,6 +194,11 @@ def score_stops(laps, stints, pit_stops, periods, samples=200):
             reason = "in-lap has no time"
         elif overlaps(in_lap, neutral):
             reason = "safety car or red flag"
+        elif (
+            first["lap_end"] <= FORCED_UNTIL_LAP
+            or (stationary[first["driver_number"], first["lap_end"]] or 0) >= FORCED_STOP_SECONDS
+        ):
+            reason = "likely forced stop"
         elif min(lap_counts[c] for c in compounds) < MIN_LAPS:
             reason = "too few clean laps"
         elif not tires:

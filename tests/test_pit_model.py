@@ -14,7 +14,9 @@ SPEEDUP = 0.06
 def race(stops, tires=TIRES):
     """A race with no noise, where each driver starts on softs and switches to hards after one lap."""
     laps, stints = [], []
-    pit_stops = [{"driver_number": d, "lap_number": stop} for d, stop in enumerate(stops, start=1)]
+    pit_stops = [
+        {"driver_number": d, "lap_number": stop, "stop_duration": 2.5} for d, stop in enumerate(stops, start=1)
+    ]
     for driver, stop in enumerate(stops, start=1):
         for number, compound, start, end in ((1, "SOFT", 1, stop), (2, "HARD", stop + 1, LAPS)):
             stints.append(
@@ -131,3 +133,11 @@ def test_a_stop_is_not_scored_when_no_resample_can_be_fitted(monkeypatch):
     rows = score_stops(*race([15, 23, 30, 35]), [], samples=1)
     assert {row["not_scored_because"] for row in rows} == {"too few drivers on these tires"}
     assert "best_lap" not in rows[0]
+
+
+def test_likely_forced_stops_are_not_scored():
+    laps, stints, pit_stops = race([2, 23, 30, 35])
+    pit_stops[1]["stop_duration"] = 29.0  # a long repair
+    pit_stops[2]["stop_duration"] = None  # sometimes missing, which says nothing about the stop
+    rows = score_stops(laps, stints, pit_stops, [], samples=5)
+    assert [row["not_scored_because"] for row in rows] == ["likely forced stop"] * 2 + [None] * 2

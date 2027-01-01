@@ -8,6 +8,9 @@ from pit_model import DRY, align_stints
 ENDPOINTS = ("meetings", "sessions", "drivers", "laps", "stints", "pit", "weather", "race_control")
 MIN_LAPS_PRESENT = 0.9
 MIN_STOPS_MATCHED = 0.9
+# Drivers hold a slow pace at Monaco because passing is so hard, and the 2025 rules made everyone use
+# three sets of tires, so its lap times and pit laps say little about tire wear.
+EXCLUDED_CIRCUITS = ("Monte Carlo",)
 
 
 def share_of_laps_present(laps):
@@ -29,7 +32,7 @@ def share_of_stops_matched(stints, pit_stops, periods):
     return sum(matched) / len(matched) if matched else 1.0
 
 
-def check_race(received, laps, stints, pit_stops, periods):
+def check_race(received, laps, stints, pit_stops, periods, circuit):
     """Answer two separate questions: is the data sound, and does the pit-lap model cover this race?"""
     missing = [endpoint for endpoint in ENDPOINTS if endpoint not in received]
     laps_present = share_of_laps_present(laps) if laps else 0.0
@@ -46,11 +49,16 @@ def check_race(received, laps, stints, pit_stops, periods):
         problem = "laps are missing"
     elif stops_matched < MIN_STOPS_MATCHED:
         problem = "stints and pit stops disagree"
+    exclusion = problem
+    if not exclusion and conditions == "WET":
+        exclusion = "wet race"
+    elif not exclusion and circuit in EXCLUDED_CIRCUITS:
+        exclusion = "pace not set by tires"
     return {
         "data_quality_status": "FAIL" if problem else "PASS",
         "race_conditions": conditions,
-        "analytics_eligible": problem is None and conditions == "DRY",
-        "exclusion_reason": problem or ("wet race" if conditions == "WET" else None),
+        "analytics_eligible": exclusion is None,
+        "exclusion_reason": exclusion,
         "laps_present": laps_present,
         "stops_matched": stops_matched,
     }

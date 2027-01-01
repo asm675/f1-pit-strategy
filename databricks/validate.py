@@ -20,10 +20,14 @@ for endpoint in ENDPOINTS:
         keys = spark.table(f"workspace.bronze.{endpoint}").select("session_key").distinct().collect()
         received[endpoint] = {int(row.session_key) for row in keys}
 
+circuits = {row.session_key: row.circuit_short_name for row in spark.table("workspace.silver.sessions").collect()}
+
 rows = []
 for race in sorted(set().union(*received.values())):
     arrived = [endpoint for endpoint in ENDPOINTS if race in received[endpoint]]
-    checks = check_race(arrived, laps[race], stints[race], pit_stops[race], track_status[race])
+    checks = check_race(
+        arrived, laps[race], stints[race], pit_stops[race], track_status[race], circuits.get(race)
+    )
     rows.append({"session_key": race, **checks})
 spark.createDataFrame(
     rows,

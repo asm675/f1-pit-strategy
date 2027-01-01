@@ -3,15 +3,15 @@
 from collections import Counter, defaultdict
 
 import numpy as np
-from pit_model import MIN_LAPS, clean_laps, fit_laps
+from pit_model import MIN_LAPS, clean_laps, fit_laps, tire_seconds
 
 MIN_STINT_LAPS = 5
 
 
 def predict(fit, lap):
-    pace, wear = fit["tires"][lap["compound"]]
-    speedup = fit["speedup"] * lap["lap_number"]
-    return fit["drivers"][lap["driver_number"]] + pace + wear * lap["tire_age"] + speedup
+    tires = tire_seconds(fit["tires"][lap["compound"]], lap["tire_age"])
+    speedup = sum(c * lap["lap_number"] ** power for power, c in enumerate(fit["speedup"]))
+    return fit["drivers"][lap["driver_number"]] + tires + speedup
 
 
 def backtest(laps, stints, periods):
@@ -38,7 +38,7 @@ def backtest(laps, stints, periods):
         compound_laps = Counter(lap["compound"] for lap in rest)[target[0]["compound"]]
         if len(target) < MIN_STINT_LAPS or len(own) < MIN_STINT_LAPS or compound_laps < MIN_LAPS:
             continue
-        model, no_wear = fit_laps(rest), fit_laps(rest, wear=False)
+        model, no_wear = fit_laps(rest), fit_laps(rest, wear_terms=0)
         if not model or not no_wear:
             continue
         tested += 1

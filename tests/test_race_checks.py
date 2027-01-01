@@ -19,8 +19,8 @@ def race(stops=(20, 25), compounds=("MEDIUM", "HARD")):
     return laps, stints, pit_stops
 
 
-def outcome(laps, stints, pit_stops, periods=(), received=ENDPOINTS):
-    result = check_race(received, laps, stints, pit_stops, periods)
+def outcome(laps, stints, pit_stops, periods=(), received=ENDPOINTS, circuit="Suzuka"):
+    result = check_race(received, laps, stints, pit_stops, periods, circuit)
     fields = ("data_quality_status", "race_conditions", "analytics_eligible", "exclusion_reason")
     return tuple(result[field] for field in fields)
 
@@ -59,3 +59,7 @@ def test_tire_changes_under_a_red_flag_need_no_pit_stop():
 
 def test_a_wet_race_has_good_data_but_is_not_eligible():
     assert outcome(*race(compounds=("INTERMEDIATE", "MEDIUM"))) == ("PASS", "WET", False, "wet race")
+
+
+def test_monaco_has_good_data_but_is_not_eligible():
+    assert outcome(*race(), circuit="Monte Carlo") == ("PASS", "DRY", False, "pace not set by tires")
